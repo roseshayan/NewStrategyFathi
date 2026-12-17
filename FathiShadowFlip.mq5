@@ -9,7 +9,7 @@
 //|  - Visual: trade marks, stats panel, history scanner             |
 //+------------------------------------------------------------------+
 #property copyright "Fathi"
-#property version   "1.04"
+#property version   "1.05"
 #property description "Shadow + colour-flip M1 scalper with Tehran-time filter, risk manager, BE/trailing and history scanner."
 
 #include <Trade\Trade.mqh>
@@ -226,6 +226,25 @@ input int    InpSlippage                 = 30;         // لغزش مجاز (پ�
 // چاپ همه بازشدن‌ها و بسته‌شدن‌ها، بستن پله‌ای و خطاها در لاگ Experts.
 input bool   InpVerbose                  = true;       // لاگ کامل
 
+//--------------------------------------------------------------------
+// ۱۰. فیلتر روند EMA - قابلیت اختیاری؛ پیش‌فرض خاموش و روی بقیه استراتژی اثری ندارد
+//--------------------------------------------------------------------
+input group "=== ۱۰. فیلتر روند EMA (اختیاری) ==="
+// روشن = وقتی قیمت بالای EMA است فقط خرید (BUY) و وقتی پایین EMA است فقط فروش (SELL) باز می‌شود.
+// خاموش = ربات دقیقا مثل قبل کار می‌کند. این فیلتر فقط ورود جدید را محدود می‌کند؛ مدیریت معاملات باز تغییری نمی‌کند.
+input bool   InpUseEMAFilter             = false;      // فعال‌سازی فیلتر EMA
+// دوره EMA.
+input int    InpEMAPeriod                = 60;         // دوره EMA
+// تایم فریمی که EMA روی آن حساب می‌شود (پیش‌فرض همان تایم فریم سیگنال).
+input ENUM_TIMEFRAMES InpEMATF           = PERIOD_M1;  // تایم فریم EMA
+// قیمتی که EMA از روی آن ساخته می‌شود.
+input ENUM_APPLIED_PRICE InpEMAPrice     = PRICE_CLOSE; // قیمت مبنای EMA
+// مقدار EMA از کدام کندل خوانده شود. ۱ = آخرین کندل بسته‌شده (ثابت و بدون تغییر در طول کندل)،
+// ۰ = کندل در حال تشکیل (لحظه‌ای ولی ممکن است در طول کندل جابه‌جا شود).
+input int    InpEMAShift                 = 1;          // کندل مرجع EMA (۱=بسته‌شده، ۰=لحظه‌ای)
+// رسم خط EMA روی چارت (فقط وقتی فیلتر روشن باشد).
+input bool   InpShowEMAOnChart           = true;       // نمایش EMA روی چارت
+
 //+------------------------------------------------------------------+
 //| GLOBALS                                                          |
 //+------------------------------------------------------------------+
@@ -236,6 +255,8 @@ bool     g_draw = true;
 
 datetime g_buyBar = 0, g_sellBar = 0;
 int      g_buyCnt = 0, g_sellCnt = 0;
+int      g_emaH = INVALID_HANDLE;  // EMA indicator handle (optional trend filter)
+string   g_emaChartName = "";      // name of the EMA drawn on the chart
 datetime g_openBar = 0;          // candle on which the last trade was opened
 bool     g_openBuy = false;      // direction of that trade
 
@@ -614,7 +635,7 @@ void UpdatePanel()
       ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, 8);
       ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, 22);
       ObjectSetInteger(0, bg, OBJPROP_XSIZE, 318);
-      ObjectSetInteger(0, bg, OBJPROP_YSIZE, 238);
+      ObjectSetInteger(0, bg, OBJPROP_YSIZE, 256);
       ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'18,22,30');
       ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
       ObjectSetInteger(0, bg, OBJPROP_COLOR, C'70,80,98');
@@ -651,8 +672,19 @@ void UpdatePanel()
       PanelLabel(9, "not scanned", cDim);
       PanelLabel(10, "", cDim);
    }
-   PanelButton("BTN_SCAN", "Rescan history", 16, 206, 140);
-   PanelButton("BTN_CLR", "Clear marks", 164, 206, 140);
+   if(InpUseEMAFilter)
+   {
+      double ev; MqlTick pt;
+      if(EMAValue(0, ev) && SymbolInfoTick(_Symbol, pt))
+         PanelLabel(11, StringFormat("EMA%d %.2f -> %s only", InpEMAPeriod, ev, pt.bid > ev ? "BUY" : "SELL"),
+                    pt.bid > ev ? InpColBuy : InpColSell);
+      else
+         PanelLabel(11, "EMA filter: waiting for data", cDim);
+   }
+   else
+      PanelLabel(11, "EMA filter: off", cDim);
+   PanelButton("BTN_SCAN", "Rescan history", 16, 224, 140);
+   PanelButton("BTN_CLR", "Clear marks", 164, 224, 140);
 }
 
 void RemovePanel() { ObjectsDeleteAll(0, PFX_P); }
@@ -749,6 +781,37 @@ double TPPrice(bool buy, double entry, double risk, double spread)
 }
 
 //+------------------------------------------------------------------+
+//| Optional EMA trend filter                                        |
+//+------------------------------------------------------------------+
+// t = 0 -> live (shift counted from the current bar); t > 0 -> value as it was when
+// the candle opened at time t (used by the history scanner).
+bool EMAValue(datetime t, double &v)
+{
+   if(g_emaH == INVALID_HANDLE) return false;
+   int shift = InpEMAShift;
+   if(t > 0)
+   {
+      int b = iBarShift(_Symbol, InpEMATF, t, false);
+      if(b < 0) return false;
+      shift += b;
+   }
+   double buf[1];
+   if(CopyBuffer(g_emaH, 0, shift, 1, buf) != 1) return false;
+   if(buf[0] == EMPTY_VALUE || buf[0] <= 0) return false;
+   v = buf[0];
+   return true;
+}
+
+// BUY only above the EMA, SELL only below it. Filter off -> always true.
+bool EMAAllows(bool buy, double price, datetime t)
+{
+   if(!InpUseEMAFilter) return true;
+   double v;
+   if(!EMAValue(t, v)) return false;   // no EMA data yet -> do not trade
+   return buy ? price > v : price < v;
+}
+
+//+------------------------------------------------------------------+
 //| Open a trade                                                     |
 //+------------------------------------------------------------------+
 bool TryOpen(bool buy, double barLow, double barHigh, double shadowPips, datetime barTime)
@@ -761,6 +824,7 @@ bool TryOpen(bool buy, double barLow, double barHigh, double shadowPips, datetim
    if(!SymbolInfoTick(_Symbol, tk)) return false;
    double spread = tk.ask - tk.bid;
    if(InpMaxSpreadPips > 0 && spread / g_pip > InpMaxSpreadPips) return false;
+   if(!EMAAllows(buy, tk.bid, 0)) return false;   // optional EMA trend filter
 
    int b, s; int open = CountMine(b, s);
    if(open >= InpMaxOpenTrades) return false;
@@ -1086,6 +1150,7 @@ void ScanHistory()
       if(!InpAllowOpposite && oppCnt > 0) continue;
 
       double bidAt = buy ? op + conf : op - conf;
+      if(!EMAAllows(buy, bidAt, r[i].time)) continue;   // optional EMA trend filter
       double entry = buy ? bidAt + sp : bidAt;
       double sl = buy ? lo - InpSLBufferPips * g_pip : hi + InpSLBufferPips * g_pip + (InpSellAddSpread ? sp : 0.0);
       double risk = buy ? entry - sl : sl - entry;
@@ -1170,6 +1235,14 @@ int OnInit()
          Track((ulong)PositionGetInteger(POSITION_IDENTIFIER));
    }
 
+   if(InpUseEMAFilter)
+   {
+      g_emaH = iMA(_Symbol, InpEMATF, InpEMAPeriod, 0, MODE_EMA, InpEMAPrice);
+      if(g_emaH == INVALID_HANDLE) { Print("Cannot create EMA indicator"); return INIT_FAILED; }
+      if(g_draw && InpShowEMAOnChart && ChartIndicatorAdd(0, 0, g_emaH))
+         g_emaChartName = ChartIndicatorName(0, 0, ChartIndicatorsTotal(0, 0) - 1);
+   }
+
    EventSetTimer(1);
    PrintFormat("FathiShadowFlip started | %s | pip=%.5f | Tehran offset=%d min | tester=%s",
                _Symbol, g_pip, InpTehranOffsetMin, g_tester ? "yes" : "no");
@@ -1184,6 +1257,9 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   if(g_emaChartName != "") ChartIndicatorDelete(0, 0, g_emaChartName);
+   if(g_emaH != INVALID_HANDLE) { IndicatorRelease(g_emaH); g_emaH = INVALID_HANDLE; }
+   g_emaChartName = "";
    if(g_draw) RemovePanel();
    if(g_tester) GlobalVariablesDeleteAll("FSB_");
 }
