@@ -9,7 +9,7 @@
 //|  - Visual: trade marks, stats panel, history scanner             |
 //+------------------------------------------------------------------+
 #property copyright "Fathi"
-#property version   "1.02"
+#property version   "1.03"
 #property description "Shadow + colour-flip M1 scalper with Tehran-time filter, risk manager, BE/trailing and history scanner."
 
 #include <Trade\Trade.mqh>
@@ -52,6 +52,10 @@ input bool   InpEnableBuy                = true;       // اجازه خرید (B
 input bool   InpEnableSell               = true;       // اجازه فروش (SELL)
 // در یک کندل ممکن است چند بار تغییر رنگ رخ دهد؛ این عدد تعداد ورود مجاز در هر جهت برای هر کندل است.
 input int    InpMaxTradesPerCandle       = 1;          // حداکثر ورود در هر کندل برای هر جهت
+// روشن = اگر روی یک کندل معامله‌ای باز شده و همان کندل دوباره تغییر رنگ داد، معامله خلاف جهت در همان کندل باز نمی‌شود.
+// خاموش = تغییر رنگ برعکس در همان کندل هم می‌تواند معامله جدید باز کند.
+input bool   InpBlockOppositeSameCandle  = true;       // ممنوعیت ورود خلاف جهت در همان کندلی که معامله باز شده
+// نکته: این قفل فقط به همان کندل مربوط است؛ کندل بعدی دوباره آزاد است.
 
 //--------------------------------------------------------------------
 // ۲. پیپ - تعریف یک پیپ برای همه تنظیمات پیپی
@@ -226,6 +230,8 @@ bool     g_draw = true;
 
 datetime g_buyBar = 0, g_sellBar = 0;
 int      g_buyCnt = 0, g_sellCnt = 0;
+datetime g_openBar = 0;          // candle on which the last trade was opened
+bool     g_openBuy = false;      // direction of that trade
 
 struct SWin { bool on; int s; int e; };
 SWin     g_allow;
@@ -721,6 +727,8 @@ void CheckClosed()
 //+------------------------------------------------------------------+
 bool TryOpen(bool buy, double barLow, double barHigh, double shadowPips, datetime barTime)
 {
+   // a trade already opened on this candle in the other direction -> do not trade the colour flip back
+   if(InpBlockOppositeSameCandle && g_openBar == barTime && g_openBuy != buy) return false;
    datetime now = Now();
    if(!TimeAllowed(now)) return false;
    MqlTick tk;
@@ -773,6 +781,7 @@ bool TryOpen(bool buy, double barLow, double barHigh, double shadowPips, datetim
    GVSet(id, "RM", riskMoney);
    GVSet(id, "SH", shadowPips);
    Track(id);
+   g_openBar = barTime; g_openBuy = buy;
 
    if(InpVerbose)
       PrintFormat("%s #%I64u lots=%.2f entry=%.*f SL=%.*f TP=%.*f shadow=%.1fp spread=%.1fp risk=%.2f Tehran=%s",
