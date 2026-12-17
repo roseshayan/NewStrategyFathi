@@ -9,7 +9,7 @@
 //|  - Visual: trade marks, stats panel, history scanner             |
 //+------------------------------------------------------------------+
 #property copyright "Fathi"
-#property version   "1.00"
+#property version   "1.01"
 #property description "Shadow + colour-flip M1 scalper with Tehran-time filter, risk manager, BE/trailing and history scanner."
 
 #include <Trade\Trade.mqh>
@@ -30,60 +30,126 @@ enum ENUM_BROKER_TZ  { BTZ_AUTO = 0,      // Auto (live only: server vs GMT)
 //+------------------------------------------------------------------+
 //| INPUTS                                                           |
 //+------------------------------------------------------------------+
+//--------------------------------------------------------------------
+// 1. SIGNAL - what counts as a valid "shadow then colour flip"
+//--------------------------------------------------------------------
 input group "=== 1. Signal (shadow + colour flip) ==="
+// Timeframe whose candles are analysed. Strategy is designed for M1; any chart timeframe can host the EA.
 input ENUM_TIMEFRAMES InpSignalTF        = PERIOD_M1;  // Signal timeframe
+// Smallest shadow that qualifies. BUY: Open - Low. SELL: High - Open. Smaller shadows are ignored.
 input double InpMinShadowPips            = 3.0;        // Min shadow (pips)
+// Largest shadow that qualifies. Bigger shadow = candle too wild, signal skipped (also caps the stop size).
 input double InpMaxShadowPips            = 30.0;       // Max shadow (pips)
+// Price must cross the candle Open by this much before entry (0 = enter the instant colour flips).
+// Raise it (e.g. 0.5) to filter fake flips around the open.
 input double InpFlipConfirmPips          = 0.0;        // Price must cross candle open by (pips)
+// Protection against late entries: if the flip already happened and price ran further than this, skip.
+// Matters when a trade was blocked (max trades / filters) and the block lifts mid-candle. 0 = off.
 input double InpMaxEntryDistPips         = 5.0;        // Skip if price already this far past flip (0=off)
+// Master switches per direction.
 input bool   InpEnableBuy                = true;       // Allow BUY
 input bool   InpEnableSell               = true;       // Allow SELL
+// How many times one candle may trigger an entry in the same direction (flip can happen repeatedly inside a candle).
 input int    InpMaxTradesPerCandle       = 1;          // Max entries per candle per direction
 
+//--------------------------------------------------------------------
+// 2. PIP - definition of one "pip" used by every pip-based setting
+//--------------------------------------------------------------------
 input group "=== 2. Pip definition ==="
+// Auto: XAUUSD/GOLD = 0.10 price units, XAGUSD = 0.01, 3/5-digit FX = 10 points, others = 1 point.
+// Custom: use the value below (price units, e.g. 0.10 for gold, 0.0001 for EURUSD).
 input ENUM_PIP_MODE InpPipMode           = PIP_AUTO;   // Pip mode
 input double InpCustomPip                = 0.10;       // Custom pip size (price units)
 
+//--------------------------------------------------------------------
+// 3. STOP LOSS
+//--------------------------------------------------------------------
 input group "=== 3. Stop loss ==="
+// Extra room beyond the shadow extreme. BUY stop = Low - buffer. SELL stop = High + buffer (+ spread).
 input double InpSLBufferPips             = 0.5;        // Extra buffer behind shadow (pips)
+// SELL stops trigger on the ASK price, so the live spread is added to the stop to avoid being stopped by spread alone.
 input bool   InpSellAddSpread            = true;       // SELL: add current spread to stop
+// No new trade while the spread is wider than this (news / rollover protection). 0 = off.
 input double InpMaxSpreadPips            = 5.0;        // Max spread to open trade (0=off)
 
+//--------------------------------------------------------------------
+// 4. TAKE PROFIT / BREAK-EVEN / PARTIAL   (R = initial stop distance of that trade)
+//--------------------------------------------------------------------
 input group "=== 4. Take profit / Break-even / Partial ==="
+// Fixed take profit as a multiple of the risk. 2.0 = target is twice the stop distance. 0 = no TP.
 input double InpTPRR                     = 2.0;        // Take profit in R (0 = no TP)
+// Move the stop to entry ("free" the trade) once profit reaches the trigger.
 input bool   InpBEEnable                 = true;       // Move to break-even
+// Profit (in R) that activates break-even. 1.0 = at 1:1 reward/risk.
 input double InpBETriggerR               = 1.0;        // Break-even at R
+// Move stop slightly into profit instead of exactly at entry (covers commission). 0 = exact entry.
 input double InpBELockPips               = 0.0;        // Lock extra pips at break-even
+// Percentage of the position closed when partial level is reached (0 = disabled). Needs lot >= 2x min lot.
 input double InpPartialPct               = 0.0;        // Partial close % (0=off)
+// Profit (in R) at which the partial close happens.
 input double InpPartialAtR               = 1.0;        // Partial close at R
 
+//--------------------------------------------------------------------
+// 5. TRAILING STOP - only ever tightens the stop, never loosens it
+//--------------------------------------------------------------------
 input group "=== 5. Trailing stop ==="
+// Off | Fixed distance behind price | Behind the extreme of the last N closed candles.
 input ENUM_TRAIL_MODE InpTrailMode       = TRAIL_FIXED_PIPS; // Trailing mode
+// Trailing starts only after profit reaches this many R.
 input double InpTrailStartR              = 1.0;        // Start trailing at R
+// Fixed mode: stop follows price at this distance.
 input double InpTrailDistPips            = 5.0;        // Fixed: distance (pips)
+// Fixed mode: stop moves only when it can improve by at least this much (reduces modify spam).
 input double InpTrailStepPips            = 0.5;        // Fixed: min improvement per move (pips)
+// Candle mode: stop sits behind the lowest low (BUY) / highest high (SELL) of the last N closed candles.
 input int    InpTrailCandles             = 2;          // Candle: use last N closed candles
+// Candle mode: extra room beyond that candle extreme (SELL also adds spread).
 input double InpTrailBufferPips          = 0.5;        // Candle: buffer (pips)
 
+//--------------------------------------------------------------------
+// 6. RISK MANAGEMENT
+//--------------------------------------------------------------------
 input group "=== 6. Risk management ==="
+// How the lot size is chosen: % of account | fixed money amount | fixed lot.
+// % and money modes size the lot from the stop distance so every trade risks the same amount.
 input ENUM_RISK_MODE InpRiskMode         = RISK_PERCENT; // Risk mode
+// Account value the risk % is taken from.
 input ENUM_RISK_BASE InpRiskBase         = BASE_BALANCE; // % base
+// Risk per trade in percent (used when Risk mode = %).
 input double InpRiskPercent              = 1.0;        // Risk % per trade
+// Risk per trade in account currency (used when Risk mode = money).
 input double InpRiskMoney                = 10.0;       // Risk money per trade
+// Lot used when Risk mode = fixed lot.
 input double InpFixedLot                 = 0.01;       // Fixed lot
+// Upper cap on lot size, whatever the risk calculation says.
 input double InpMaxLot                   = 100.0;      // Hard max lot
+// If the wanted risk needs less than the broker min lot: false = trade min lot anyway (risk higher than wanted),
+// true = skip the trade.
 input bool   InpSkipIfBelowMinLot        = false;      // Skip trade if risk can't fit min lot
+// Maximum simultaneous open trades of this EA on this symbol. (Hedging account required for > 1.)
 input int    InpMaxOpenTrades            = 3;          // Max simultaneous trades
+// true = a SELL may open while BUYs are open (and vice versa). false = only one direction at a time.
 input bool   InpAllowOpposite            = true;       // Allow opposite-direction trades together
+// Stop opening trades for the rest of the server day once the day's loss (closed + floating) reaches this %. 0 = off.
 input double InpMaxDailyLossPct          = 0.0;        // Stop for the day at loss % (0=off)
+// Stop opening trades once this many trades were opened today (server day). 0 = off.
 input int    InpMaxDailyTrades           = 0;          // Max trades per day (0=off)
 
+//--------------------------------------------------------------------
+// 7. TIME FILTER - all times below are TEHRAN time, not broker time
+//--------------------------------------------------------------------
 input group "=== 7. Time filter (TEHRAN time) ==="
+// Master switch. Off = trade around the clock.
 input bool   InpUseTimeFilter            = true;       // Enable time filter
+// Tehran offset from UTC in minutes. 210 = +3:30 (Iran has no daylight saving since 2022).
 input int    InpTehranOffsetMin          = 210;        // Tehran UTC offset (minutes, 210 = +3:30)
+// How the EA learns the broker's clock offset: Auto uses server-vs-GMT (live account only; the Tester always uses Manual).
 input ENUM_BROKER_TZ InpBrokerTZMode     = BTZ_MANUAL; // Broker time-zone mode
+// Manual: broker server time minus GMT in WINTER (most MT5 brokers use +2). Verify with the panel: Tehran vs Server clocks.
 input double InpBrokerGMTOffset          = 2.0;        // Manual: broker GMT offset (winter, hours)
+// Manual: broker server shifts +1h during US daylight saving (typical +2/+3 brokers).
 input bool   InpBrokerUSDST              = true;       // Manual: broker shifts +1h with US DST
+// Weekday switches. Days are evaluated on the TEHRAN calendar day.
 input bool   InpTradeSat                 = false;      // Trade Saturday (Tehran day)
 input bool   InpTradeSun                 = true;       // Trade Sunday
 input bool   InpTradeMon                 = true;       // Trade Monday
@@ -91,9 +157,12 @@ input bool   InpTradeTue                 = true;       // Trade Tuesday
 input bool   InpTradeWed                 = true;       // Trade Wednesday
 input bool   InpTradeThu                 = true;       // Trade Thursday
 input bool   InpTradeFri                 = true;       // Trade Friday
+// If on, trading is allowed ONLY between Start and End (Tehran HH:MM). Overnight ranges (22:00-02:00) work.
 input bool   InpUseAllowWindow           = false;      // Only trade inside allowed window
 input string InpAllowStart               = "11:00";    // Allowed window start (Tehran HH:MM)
 input string InpAllowEnd                 = "23:00";    // Allowed window end (Tehran HH:MM)
+// Up to 4 "no trading" windows (Tehran HH:MM). Typical use: skip news hours or the illiquid rollover.
+// A blocked window always wins over the allowed window.
 input bool   InpBlock1On                 = false;      // Blocked window 1 enable
 input string InpBlock1Start              = "00:00";    // Blocked 1 start (Tehran)
 input string InpBlock1End                = "07:00";    // Blocked 1 end (Tehran)
@@ -106,25 +175,44 @@ input string InpBlock3End                = "18:30";    // Blocked 3 end (Tehran)
 input bool   InpBlock4On                 = false;      // Blocked window 4 enable
 input string InpBlock4Start              = "21:00";    // Blocked 4 start (Tehran)
 input string InpBlock4End                = "22:00";    // Blocked 4 end (Tehran)
+// true = open trades are closed when a blocked / not-allowed time begins.
+// false = they keep running and are still managed (BE / trailing); only NEW entries stop.
 input bool   InpCloseOnBlocked           = false;      // Close open trades when entering blocked time
 
+//--------------------------------------------------------------------
+// 8. VISUALS / HISTORY SCANNER
+//--------------------------------------------------------------------
 input group "=== 8. Visuals / History scanner ==="
+// Info panel (top-left): clocks, session state, spread, open trades, live/tester stats, scan stats, buttons.
 input bool   InpShowPanel                = true;       // Show info panel
+// Draw arrows, stop/TP dashes and result lines for live and visual-tester trades.
 input bool   InpDrawTrades               = true;       // Draw trades on chart (live / visual tester)
+// On attach (live chart) simulate the strategy on past candles and draw every possible entry with its result.
 input bool   InpScanHistory              = true;       // Scan history on attach (live chart)
+// How many past candles of the signal timeframe the scanner covers (3000 M1 candles = about 2 trading days).
 input int    InpScanBars                 = 3000;       // Bars to scan
+// Spread assumed by the scanner for candles whose history has no spread value.
 input double InpFallbackSpreadPips       = 2.0;        // Spread used when history has none (pips)
+// Save the scanner results to MQL5/Files/FathiShadowFlip_scan_<SYMBOL>.csv.
 input bool   InpExportScanCSV            = true;       // Export scan to MQL5/Files CSV
+// Colours of the chart drawings.
 input color  InpColWin                   = C'38,166,154';  // Win colour
 input color  InpColLoss                  = C'239,83,80';   // Loss colour
 input color  InpColBE                    = C'150,160,170'; // Break-even colour
 input color  InpColBuy                   = C'66,165,245';  // BUY arrow colour
 input color  InpColSell                  = C'255,167,38';  // SELL arrow colour
 
+//--------------------------------------------------------------------
+// 9. GENERAL
+//--------------------------------------------------------------------
 input group "=== 9. General ==="
+// Unique ID of this EA's trades. Change it if you run several copies on one account.
 input long   InpMagic                    = 20260101;   // Magic number
+// Text attached to every order.
 input string InpComment                  = "FathiSF";  // Order comment
+// Maximum accepted price deviation when sending market orders (points).
 input int    InpSlippage                 = 30;         // Slippage (points)
+// Print every open / close / partial / error to the Experts log.
 input bool   InpVerbose                  = true;       // Verbose log
 
 //+------------------------------------------------------------------+
