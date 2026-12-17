@@ -9,7 +9,7 @@
 //|  - Visual: trade marks, stats panel, history scanner             |
 //+------------------------------------------------------------------+
 #property copyright "Fathi"
-#property version   "1.03"
+#property version   "1.04"
 #property description "Shadow + colour-flip M1 scalper with Tehran-time filter, risk manager, BE/trailing and history scanner."
 
 #include <Trade\Trade.mqh>
@@ -83,6 +83,12 @@ input double InpMaxSpreadPips            = 5.0;        // حداکثر اسپر�
 input group "=== ۴. حد سود / فری / خروج پله‌ای ==="
 // حد سود ثابت به نسبت ریسک. مثلا ۲.۰ یعنی هدف دو برابر فاصله استاپ. ۰ = بدون حد سود.
 input double InpTPRR                     = 2.0;        // حد سود بر حسب R (۰=بدون TP)
+// لحاظ کردن اسپرد در حد سود. خرید با قیمت Bid بسته می‌شود و فروش با قیمت Ask، ولی چارت بر اساس Bid است؛
+// برای همین در فروش قیمت چارت به TP می‌رسد ولی Ask نمی‌رسد و معامله از دم TP برمی‌گردد.
+// روشن = TP به اندازه اسپرد لحظه‌ی ورود به نقطه ورود نزدیک‌تر می‌شود (فروش: بالاتر، خرید: پایین‌تر).
+// پیشنهاد: فروش روشن، خرید خاموش (در خرید چارت و TP هر دو بر اساس Bid هستند).
+input bool   InpTPSpreadBuy              = false;      // خرید: لحاظ اسپرد در حد سود
+input bool   InpTPSpreadSell             = true;       // فروش: لحاظ اسپرد در حد سود
 // وقتی سود به حد تعیین‌شده رسید استاپ روی نقطه ورود می‌رود (معامله «فری» می‌شود).
 input bool   InpBEEnable                 = true;       // فعال‌سازی فری کردن (Break-even)
 // سودی (بر حسب R) که فری شدن را فعال می‌کند. ۱.۰ یعنی ریسک به ریوارد ۱ به ۱.
@@ -723,6 +729,26 @@ void CheckClosed()
 }
 
 //+------------------------------------------------------------------+
+//| Take-profit price (optionally pulled towards entry by the spread)|
+//+------------------------------------------------------------------+
+// BUY closes on BID, SELL closes on ASK. A SELL target that is only touched by the
+// (bid based) chart price is never reached by ASK, so the TP can be moved closer
+// to the entry by the current spread. Controlled per direction by inputs.
+double TPPrice(bool buy, double entry, double risk, double spread)
+{
+   if(InpTPRR <= 0) return 0.0;
+   double tp = buy ? entry + InpTPRR * risk : entry - InpTPRR * risk;
+   bool useSpread = buy ? InpTPSpreadBuy : InpTPSpreadSell;
+   if(useSpread)
+   {
+      double shifted = buy ? tp - spread : tp + spread;
+      // never let the shift put the TP on the wrong side of the entry
+      if(buy ? shifted > entry : shifted < entry) tp = shifted;
+   }
+   return tp;
+}
+
+//+------------------------------------------------------------------+
 //| Open a trade                                                     |
 //+------------------------------------------------------------------+
 bool TryOpen(bool buy, double barLow, double barHigh, double shadowPips, datetime barTime)
@@ -756,7 +782,13 @@ bool TryOpen(bool buy, double barLow, double barHigh, double shadowPips, datetim
    if(risk <= 0) return false;
 
    double tp = 0;
-   if(InpTPRR > 0) tp = NormalizeDouble(buy ? entry + InpTPRR * risk : entry - InpTPRR * risk, _Digits);
+   if(InpTPRR > 0)
+   {
+      tp = NormalizeDouble(TPPrice(buy, entry, risk, spread), _Digits);
+      // respect broker minimum distance for the take profit
+      if(buy  && tp - tk.bid < md) tp = NormalizeDouble(tk.bid + md, _Digits);
+      if(!buy && tk.ask - tp < md) tp = NormalizeDouble(tk.ask - md, _Digits);
+   }
 
    double riskMoney = 0;
    double lots = CalcLots(buy, entry, sl, riskMoney);
@@ -941,8 +973,7 @@ double SpreadOf(const MqlRates &r)
 void SimulateTrade(const MqlRates &r[], int n, int i, bool buy, double entry, double sl0, double risk,
                    datetime &tExit, double &exitPrice, double &Rtot, bool &closed)
 {
-   double tp = 0;
-   if(InpTPRR > 0) tp = buy ? entry + InpTPRR * risk : entry - InpTPRR * risk;
+   double tp = TPPrice(buy, entry, risk, SpreadOf(r[i]));
    double cur = sl0, lock = InpBELockPips * g_pip;
    bool beDone = false, partDone = false;
    double rem = 1.0, banked = 0.0;
