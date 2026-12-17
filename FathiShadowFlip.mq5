@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //|                                              FathiShadowFlip.mq5 |
 //|  M1 "Shadow then colour flip" scalper                            |
 //|  - Entry : candle prints a shadow (min..max pips) and then       |
@@ -9,211 +9,212 @@
 //|  - Visual: trade marks, stats panel, history scanner             |
 //+------------------------------------------------------------------+
 #property copyright "Fathi"
-#property version   "1.01"
+#property version   "1.02"
 #property description "Shadow + colour-flip M1 scalper with Tehran-time filter, risk manager, BE/trailing and history scanner."
 
 #include <Trade\Trade.mqh>
 
 //--- enums
-enum ENUM_PIP_MODE   { PIP_AUTO = 0,      // Auto (Gold 0.10, 3/5 digits = 10 points)
-                       PIP_CUSTOM = 1 };  // Custom price value
-enum ENUM_RISK_MODE  { RISK_PERCENT = 0,  // % of balance/equity
-                       RISK_MONEY = 1,    // Fixed money per trade
-                       RISK_FIXED_LOT = 2 }; // Fixed lot
-enum ENUM_RISK_BASE  { BASE_BALANCE = 0, BASE_EQUITY = 1 };
-enum ENUM_TRAIL_MODE { TRAIL_OFF = 0,        // Off
-                       TRAIL_FIXED_PIPS = 1, // Fixed distance (pips)
-                       TRAIL_CANDLE = 2 };   // Behind last N candles
-enum ENUM_BROKER_TZ  { BTZ_AUTO = 0,      // Auto (live only: server vs GMT)
-                       BTZ_MANUAL = 1 }; // Manual offset below
+enum ENUM_PIP_MODE   { PIP_AUTO = 0,      // خودکار (طلا ۰.۱۰ ، فارکس ۳/۵ رقمی ۱۰ پوینت)
+                       PIP_CUSTOM = 1 };  // مقدار دلخواه
+enum ENUM_RISK_MODE  { RISK_PERCENT = 0,  // درصد از حساب
+                       RISK_MONEY = 1,    // مبلغ ثابت برای هر معامله
+                       RISK_FIXED_LOT = 2 }; // لات ثابت
+enum ENUM_RISK_BASE  { BASE_BALANCE = 0,  // بالانس
+                       BASE_EQUITY = 1 }; // اکوییتی
+enum ENUM_TRAIL_MODE { TRAIL_OFF = 0,        // خاموش
+                       TRAIL_FIXED_PIPS = 1, // فاصله ثابت (پیپ)
+                       TRAIL_CANDLE = 2 };   // پشت N کندل قبلی
+enum ENUM_BROKER_TZ  { BTZ_AUTO = 0,      // خودکار (فقط حساب زنده: سرور در برابر GMT)
+                       BTZ_MANUAL = 1 }; // دستی (مقدار پایین)
 
 //+------------------------------------------------------------------+
 //| INPUTS                                                           |
 //+------------------------------------------------------------------+
 //--------------------------------------------------------------------
-// 1. SIGNAL - what counts as a valid "shadow then colour flip"
+// ۱. سیگنال - شرط معتبر بودن «شدو و بعد تغییر رنگ کندل»
 //--------------------------------------------------------------------
-input group "=== 1. Signal (shadow + colour flip) ==="
-// Timeframe whose candles are analysed. Strategy is designed for M1; any chart timeframe can host the EA.
-input ENUM_TIMEFRAMES InpSignalTF        = PERIOD_M1;  // Signal timeframe
-// Smallest shadow that qualifies. BUY: Open - Low. SELL: High - Open. Smaller shadows are ignored.
-input double InpMinShadowPips            = 3.0;        // Min shadow (pips)
-// Largest shadow that qualifies. Bigger shadow = candle too wild, signal skipped (also caps the stop size).
-input double InpMaxShadowPips            = 30.0;       // Max shadow (pips)
-// Price must cross the candle Open by this much before entry (0 = enter the instant colour flips).
-// Raise it (e.g. 0.5) to filter fake flips around the open.
-input double InpFlipConfirmPips          = 0.0;        // Price must cross candle open by (pips)
-// Protection against late entries: if the flip already happened and price ran further than this, skip.
-// Matters when a trade was blocked (max trades / filters) and the block lifts mid-candle. 0 = off.
-input double InpMaxEntryDistPips         = 5.0;        // Skip if price already this far past flip (0=off)
-// Master switches per direction.
-input bool   InpEnableBuy                = true;       // Allow BUY
-input bool   InpEnableSell               = true;       // Allow SELL
-// How many times one candle may trigger an entry in the same direction (flip can happen repeatedly inside a candle).
-input int    InpMaxTradesPerCandle       = 1;          // Max entries per candle per direction
+input group "=== ۱. سیگنال (شدو + تغییر رنگ) ==="
+// تایم فریمی که کندل‌هایش بررسی می‌شود. استراتژی برای ۱ دقیقه طراحی شده؛ ربات روی هر چارتی قابل اجراست.
+input ENUM_TIMEFRAMES InpSignalTF        = PERIOD_M1;  // تایم فریم سیگنال
+// کمترین اندازه شدو. خرید: Open منهای Low. فروش: High منهای Open. شدوی کوچک‌تر نادیده گرفته می‌شود.
+input double InpMinShadowPips            = 3.0;        // حداقل شدو (پیپ)
+// بیشترین اندازه شدو. شدوی بزرگ‌تر یعنی کندل خیلی پرنوسان است و سیگنال رد می‌شود (حداکثر استاپ را هم محدود می‌کند).
+input double InpMaxShadowPips            = 30.0;       // حداکثر شدو (پیپ)
+// قیمت باید به این اندازه از Open کندل رد شود تا ورود انجام شود (۰ = همان لحظه تغییر رنگ).
+// برای حذف تغییر رنگ‌های فیک دور Open عدد را کمی بالا ببر (مثلا ۰.۵).
+input double InpFlipConfirmPips          = 0.0;        // فاصله تایید تغییر رنگ از Open (پیپ)
+// جلوگیری از ورود دیرهنگام: اگر تغییر رنگ قبلا اتفاق افتاده و قیمت بیشتر از این مقدار دور شده، ورود انجام نمی‌شود.
+// وقتی کاربرد دارد که ورود به خاطر محدودیت‌ها (سقف معامله و فیلترها) رد شده و وسط کندل آزاد شود. ۰ = غیرفعال.
+input double InpMaxEntryDistPips         = 5.0;        // حداکثر فاصله قیمت از نقطه تغییر رنگ برای ورود (پیپ، ۰=خاموش)
+// فعال یا غیرفعال کردن هر جهت معامله.
+input bool   InpEnableBuy                = true;       // اجازه خرید (BUY)
+input bool   InpEnableSell               = true;       // اجازه فروش (SELL)
+// در یک کندل ممکن است چند بار تغییر رنگ رخ دهد؛ این عدد تعداد ورود مجاز در هر جهت برای هر کندل است.
+input int    InpMaxTradesPerCandle       = 1;          // حداکثر ورود در هر کندل برای هر جهت
 
 //--------------------------------------------------------------------
-// 2. PIP - definition of one "pip" used by every pip-based setting
+// ۲. پیپ - تعریف یک پیپ برای همه تنظیمات پیپی
 //--------------------------------------------------------------------
-input group "=== 2. Pip definition ==="
-// Auto: XAUUSD/GOLD = 0.10 price units, XAGUSD = 0.01, 3/5-digit FX = 10 points, others = 1 point.
-// Custom: use the value below (price units, e.g. 0.10 for gold, 0.0001 for EURUSD).
-input ENUM_PIP_MODE InpPipMode           = PIP_AUTO;   // Pip mode
-input double InpCustomPip                = 0.10;       // Custom pip size (price units)
+input group "=== ۲. تعریف پیپ ==="
+// خودکار: طلا (XAUUSD/GOLD) = ۰.۱۰ دلار، نقره = ۰.۰۱، فارکس ۳ و ۵ رقمی = ۱۰ پوینت، بقیه = ۱ پوینت.
+// دلخواه: از مقدار پایین استفاده می‌شود (واحد قیمت؛ مثلا ۰.۱۰ برای طلا، ۰.۰۰۰۱ برای EURUSD).
+input ENUM_PIP_MODE InpPipMode           = PIP_AUTO;   // روش تعریف پیپ
+input double InpCustomPip                = 0.10;       // اندازه پیپ دلخواه (واحد قیمت)
 
 //--------------------------------------------------------------------
-// 3. STOP LOSS
+// ۳. استاپ لاس
 //--------------------------------------------------------------------
-input group "=== 3. Stop loss ==="
-// Extra room beyond the shadow extreme. BUY stop = Low - buffer. SELL stop = High + buffer (+ spread).
-input double InpSLBufferPips             = 0.5;        // Extra buffer behind shadow (pips)
-// SELL stops trigger on the ASK price, so the live spread is added to the stop to avoid being stopped by spread alone.
-input bool   InpSellAddSpread            = true;       // SELL: add current spread to stop
-// No new trade while the spread is wider than this (news / rollover protection). 0 = off.
-input double InpMaxSpreadPips            = 5.0;        // Max spread to open trade (0=off)
+input group "=== ۳. استاپ لاس ==="
+// فاصله اضافه بعد از انتهای شدو. استاپ خرید = Low منهای بافر. استاپ فروش = High به علاوه بافر (و اسپرد).
+input double InpSLBufferPips             = 0.5;        // بافر اضافه پشت شدو (پیپ)
+// استاپ فروش با قیمت Ask فعال می‌شود؛ پس اسپرد لحظه‌ای به استاپ اضافه می‌شود تا فقط به خاطر اسپرد استاپ نخوری.
+input bool   InpSellAddSpread            = true;       // فروش: اضافه کردن اسپرد لحظه‌ای به استاپ
+// تا وقتی اسپرد از این مقدار بیشتر است معامله جدید باز نمی‌شود (محافظت در خبر و ساعت رول‌اور). ۰ = غیرفعال.
+input double InpMaxSpreadPips            = 5.0;        // حداکثر اسپرد مجاز برای ورود (پیپ، ۰=خاموش)
 
 //--------------------------------------------------------------------
-// 4. TAKE PROFIT / BREAK-EVEN / PARTIAL   (R = initial stop distance of that trade)
+// ۴. حد سود / فری کردن / خروج پله‌ای   (R = فاصله استاپ اولیه همان معامله)
 //--------------------------------------------------------------------
-input group "=== 4. Take profit / Break-even / Partial ==="
-// Fixed take profit as a multiple of the risk. 2.0 = target is twice the stop distance. 0 = no TP.
-input double InpTPRR                     = 2.0;        // Take profit in R (0 = no TP)
-// Move the stop to entry ("free" the trade) once profit reaches the trigger.
-input bool   InpBEEnable                 = true;       // Move to break-even
-// Profit (in R) that activates break-even. 1.0 = at 1:1 reward/risk.
-input double InpBETriggerR               = 1.0;        // Break-even at R
-// Move stop slightly into profit instead of exactly at entry (covers commission). 0 = exact entry.
-input double InpBELockPips               = 0.0;        // Lock extra pips at break-even
-// Percentage of the position closed when partial level is reached (0 = disabled). Needs lot >= 2x min lot.
-input double InpPartialPct               = 0.0;        // Partial close % (0=off)
-// Profit (in R) at which the partial close happens.
-input double InpPartialAtR               = 1.0;        // Partial close at R
+input group "=== ۴. حد سود / فری / خروج پله‌ای ==="
+// حد سود ثابت به نسبت ریسک. مثلا ۲.۰ یعنی هدف دو برابر فاصله استاپ. ۰ = بدون حد سود.
+input double InpTPRR                     = 2.0;        // حد سود بر حسب R (۰=بدون TP)
+// وقتی سود به حد تعیین‌شده رسید استاپ روی نقطه ورود می‌رود (معامله «فری» می‌شود).
+input bool   InpBEEnable                 = true;       // فعال‌سازی فری کردن (Break-even)
+// سودی (بر حسب R) که فری شدن را فعال می‌کند. ۱.۰ یعنی ریسک به ریوارد ۱ به ۱.
+input double InpBETriggerR               = 1.0;        // فری شدن در R
+// استاپ را کمی داخل سود ببر به جای نقطه ورود دقیق (برای پوشش کمیسیون). ۰ = دقیقا نقطه ورود.
+input double InpBELockPips               = 0.0;        // قفل چند پیپ سود هنگام فری (پیپ)
+// درصدی از حجم که در سطح تعیین‌شده بسته می‌شود (۰ = غیرفعال). حجم معامله باید حداقل دو برابر مینیمم لات باشد.
+input double InpPartialPct               = 0.0;        // درصد بستن پله‌ای (۰=خاموش)
+// سودی (بر حسب R) که در آن بستن پله‌ای انجام می‌شود.
+input double InpPartialAtR               = 1.0;        // بستن پله‌ای در R
 
 //--------------------------------------------------------------------
-// 5. TRAILING STOP - only ever tightens the stop, never loosens it
+// ۵. تریلینگ استاپ - فقط استاپ را نزدیک‌تر می‌کند، هرگز دورتر نمی‌کند
 //--------------------------------------------------------------------
-input group "=== 5. Trailing stop ==="
-// Off | Fixed distance behind price | Behind the extreme of the last N closed candles.
-input ENUM_TRAIL_MODE InpTrailMode       = TRAIL_FIXED_PIPS; // Trailing mode
-// Trailing starts only after profit reaches this many R.
-input double InpTrailStartR              = 1.0;        // Start trailing at R
-// Fixed mode: stop follows price at this distance.
-input double InpTrailDistPips            = 5.0;        // Fixed: distance (pips)
-// Fixed mode: stop moves only when it can improve by at least this much (reduces modify spam).
-input double InpTrailStepPips            = 0.5;        // Fixed: min improvement per move (pips)
-// Candle mode: stop sits behind the lowest low (BUY) / highest high (SELL) of the last N closed candles.
-input int    InpTrailCandles             = 2;          // Candle: use last N closed candles
-// Candle mode: extra room beyond that candle extreme (SELL also adds spread).
-input double InpTrailBufferPips          = 0.5;        // Candle: buffer (pips)
+input group "=== ۵. تریلینگ استاپ ==="
+// خاموش | فاصله ثابت پشت قیمت | پشت کمترین/بیشترین قیمت N کندل بسته‌شده قبلی.
+input ENUM_TRAIL_MODE InpTrailMode       = TRAIL_FIXED_PIPS; // نوع تریلینگ
+// تریلینگ فقط بعد از رسیدن سود به این مقدار R شروع می‌شود.
+input double InpTrailStartR              = 1.0;        // شروع تریلینگ در R
+// حالت فاصله ثابت: استاپ با همین فاصله دنبال قیمت می‌آید.
+input double InpTrailDistPips            = 5.0;        // فاصله ثابت: فاصله از قیمت (پیپ)
+// حالت فاصله ثابت: استاپ فقط وقتی جابه‌جا می‌شود که حداقل به این اندازه بهتر شود (کم کردن تعداد ویرایش‌ها).
+input double InpTrailStepPips            = 0.5;        // فاصله ثابت: حداقل پله حرکت (پیپ)
+// حالت کندلی: استاپ پشت کمترین Low (خرید) یا بیشترین High (فروش) این تعداد کندل بسته‌شده قرار می‌گیرد.
+input int    InpTrailCandles             = 2;          // کندلی: تعداد کندل قبلی
+// حالت کندلی: فاصله اضافه بعد از اکسترم کندل (در فروش اسپرد هم اضافه می‌شود).
+input double InpTrailBufferPips          = 0.5;        // کندلی: بافر (پیپ)
 
 //--------------------------------------------------------------------
-// 6. RISK MANAGEMENT
+// ۶. مدیریت ریسک
 //--------------------------------------------------------------------
-input group "=== 6. Risk management ==="
-// How the lot size is chosen: % of account | fixed money amount | fixed lot.
-// % and money modes size the lot from the stop distance so every trade risks the same amount.
-input ENUM_RISK_MODE InpRiskMode         = RISK_PERCENT; // Risk mode
-// Account value the risk % is taken from.
-input ENUM_RISK_BASE InpRiskBase         = BASE_BALANCE; // % base
-// Risk per trade in percent (used when Risk mode = %).
-input double InpRiskPercent              = 1.0;        // Risk % per trade
-// Risk per trade in account currency (used when Risk mode = money).
-input double InpRiskMoney                = 10.0;       // Risk money per trade
-// Lot used when Risk mode = fixed lot.
-input double InpFixedLot                 = 0.01;       // Fixed lot
-// Upper cap on lot size, whatever the risk calculation says.
-input double InpMaxLot                   = 100.0;      // Hard max lot
-// If the wanted risk needs less than the broker min lot: false = trade min lot anyway (risk higher than wanted),
-// true = skip the trade.
-input bool   InpSkipIfBelowMinLot        = false;      // Skip trade if risk can't fit min lot
-// Maximum simultaneous open trades of this EA on this symbol. (Hedging account required for > 1.)
-input int    InpMaxOpenTrades            = 3;          // Max simultaneous trades
-// true = a SELL may open while BUYs are open (and vice versa). false = only one direction at a time.
-input bool   InpAllowOpposite            = true;       // Allow opposite-direction trades together
-// Stop opening trades for the rest of the server day once the day's loss (closed + floating) reaches this %. 0 = off.
-input double InpMaxDailyLossPct          = 0.0;        // Stop for the day at loss % (0=off)
-// Stop opening trades once this many trades were opened today (server day). 0 = off.
-input int    InpMaxDailyTrades           = 0;          // Max trades per day (0=off)
+input group "=== ۶. مدیریت ریسک ==="
+// روش تعیین حجم: درصد از حساب | مبلغ ثابت | لات ثابت.
+// در حالت درصد و مبلغ، حجم از روی فاصله استاپ محاسبه می‌شود تا ریسک همه معاملات برابر باشد.
+input ENUM_RISK_MODE InpRiskMode         = RISK_PERCENT; // روش ریسک
+// درصد ریسک از کدام مقدار حساب حساب شود.
+input ENUM_RISK_BASE InpRiskBase         = BASE_BALANCE; // مبنای درصد ریسک
+// ریسک هر معامله بر حسب درصد (وقتی روش ریسک = درصد).
+input double InpRiskPercent              = 1.0;        // درصد ریسک هر معامله
+// ریسک هر معامله بر حسب واحد پول حساب (وقتی روش ریسک = مبلغ ثابت).
+input double InpRiskMoney                = 10.0;       // مبلغ ریسک هر معامله
+// حجم معامله وقتی روش ریسک = لات ثابت.
+input double InpFixedLot                 = 0.01;       // لات ثابت
+// سقف حجم معامله، مستقل از محاسبه ریسک.
+input double InpMaxLot                   = 100.0;      // سقف مطلق لات
+// اگر ریسک خواسته‌شده حجمی کمتر از مینیمم لات بروکر بدهد: خاموش = با مینیمم لات معامله کن (ریسک بیشتر از حد دلخواه)،
+// روشن = معامله را رد کن.
+input bool   InpSkipIfBelowMinLot        = false;      // رد کردن معامله اگر ریسک به مینیمم لات نرسد
+// بیشترین تعداد معامله باز همزمان این ربات روی این نماد (برای بیشتر از ۱ حساب Hedging لازم است).
+input int    InpMaxOpenTrades            = 3;          // حداکثر معامله همزمان
+// روشن = با وجود خرید باز، فروش هم باز شود (و برعکس). خاموش = هر لحظه فقط یک جهت.
+input bool   InpAllowOpposite            = true;       // اجازه معامله خلاف جهت همزمان
+// وقتی ضرر امروز (بسته‌شده + شناور) به این درصد رسید تا آخر روز سرور معامله جدید باز نمی‌شود. ۰ = غیرفعال.
+input double InpMaxDailyLossPct          = 0.0;        // توقف روزانه در ضرر ٪ (۰=خاموش)
+// وقتی تعداد معاملات امروز (روز سرور) به این عدد رسید معامله جدید باز نمی‌شود. ۰ = غیرفعال.
+input int    InpMaxDailyTrades           = 0;          // حداکثر تعداد معامله در روز (۰=خاموش)
 
 //--------------------------------------------------------------------
-// 7. TIME FILTER - all times below are TEHRAN time, not broker time
+// ۷. فیلتر زمانی - همه ساعت‌های زیر به وقت تهران است، نه وقت بروکر
 //--------------------------------------------------------------------
-input group "=== 7. Time filter (TEHRAN time) ==="
-// Master switch. Off = trade around the clock.
-input bool   InpUseTimeFilter            = true;       // Enable time filter
-// Tehran offset from UTC in minutes. 210 = +3:30 (Iran has no daylight saving since 2022).
-input int    InpTehranOffsetMin          = 210;        // Tehran UTC offset (minutes, 210 = +3:30)
-// How the EA learns the broker's clock offset: Auto uses server-vs-GMT (live account only; the Tester always uses Manual).
-input ENUM_BROKER_TZ InpBrokerTZMode     = BTZ_MANUAL; // Broker time-zone mode
-// Manual: broker server time minus GMT in WINTER (most MT5 brokers use +2). Verify with the panel: Tehran vs Server clocks.
-input double InpBrokerGMTOffset          = 2.0;        // Manual: broker GMT offset (winter, hours)
-// Manual: broker server shifts +1h during US daylight saving (typical +2/+3 brokers).
-input bool   InpBrokerUSDST              = true;       // Manual: broker shifts +1h with US DST
-// Weekday switches. Days are evaluated on the TEHRAN calendar day.
-input bool   InpTradeSat                 = false;      // Trade Saturday (Tehran day)
-input bool   InpTradeSun                 = true;       // Trade Sunday
-input bool   InpTradeMon                 = true;       // Trade Monday
-input bool   InpTradeTue                 = true;       // Trade Tuesday
-input bool   InpTradeWed                 = true;       // Trade Wednesday
-input bool   InpTradeThu                 = true;       // Trade Thursday
-input bool   InpTradeFri                 = true;       // Trade Friday
-// If on, trading is allowed ONLY between Start and End (Tehran HH:MM). Overnight ranges (22:00-02:00) work.
-input bool   InpUseAllowWindow           = false;      // Only trade inside allowed window
-input string InpAllowStart               = "11:00";    // Allowed window start (Tehran HH:MM)
-input string InpAllowEnd                 = "23:00";    // Allowed window end (Tehran HH:MM)
-// Up to 4 "no trading" windows (Tehran HH:MM). Typical use: skip news hours or the illiquid rollover.
-// A blocked window always wins over the allowed window.
-input bool   InpBlock1On                 = false;      // Blocked window 1 enable
-input string InpBlock1Start              = "00:00";    // Blocked 1 start (Tehran)
-input string InpBlock1End                = "07:00";    // Blocked 1 end (Tehran)
-input bool   InpBlock2On                 = false;      // Blocked window 2 enable
-input string InpBlock2Start              = "12:00";    // Blocked 2 start (Tehran)
-input string InpBlock2End                = "13:00";    // Blocked 2 end (Tehran)
-input bool   InpBlock3On                 = false;      // Blocked window 3 enable
-input string InpBlock3Start              = "17:30";    // Blocked 3 start (Tehran)
-input string InpBlock3End                = "18:30";    // Blocked 3 end (Tehran)
-input bool   InpBlock4On                 = false;      // Blocked window 4 enable
-input string InpBlock4Start              = "21:00";    // Blocked 4 start (Tehran)
-input string InpBlock4End                = "22:00";    // Blocked 4 end (Tehran)
-// true = open trades are closed when a blocked / not-allowed time begins.
-// false = they keep running and are still managed (BE / trailing); only NEW entries stop.
-input bool   InpCloseOnBlocked           = false;      // Close open trades when entering blocked time
+input group "=== ۷. فیلتر زمانی (وقت تهران) ==="
+// کلید اصلی. خاموش = ربات ۲۴ ساعته معامله می‌کند.
+input bool   InpUseTimeFilter            = true;       // فعال‌سازی فیلتر زمانی
+// اختلاف تهران با UTC بر حسب دقیقه. ۲۱۰ = ‎+۳:۳۰ (از ۱۴۰۱ ایران ساعت تابستانی ندارد).
+input int    InpTehranOffsetMin          = 210;        // اختلاف تهران با UTC (دقیقه، ۲۱۰ = ‎+۳:۳۰)
+// روش تشخیص اختلاف ساعت بروکر: خودکار از مقایسه ساعت سرور با GMT (فقط روی حساب زنده؛ تستر همیشه دستی است).
+input ENUM_BROKER_TZ InpBrokerTZMode     = BTZ_MANUAL; // روش تشخیص ساعت بروکر
+// دستی: ساعت سرور بروکر منهای GMT در زمستان (اکثر بروکرهای MT5 برابر ‎+۲). با ساعت‌های Tehran و Server روی پنل چارت تطبیق بده.
+input double InpBrokerGMTOffset          = 2.0;        // دستی: اختلاف ساعت بروکر با GMT در زمستان (ساعت)
+// دستی: سرور بروکر هنگام ساعت تابستانی آمریکا یک ساعت جلو می‌رود (بروکرهای ‎+۲/‎+۳).
+input bool   InpBrokerUSDST              = true;       // دستی: بروکر با ساعت تابستانی آمریکا یک ساعت جلو می‌رود
+// روزهای هفته. روزها بر اساس تقویم تهران حساب می‌شوند.
+input bool   InpTradeSat                 = false;      // معامله در شنبه (روز تهران)
+input bool   InpTradeSun                 = true;       // معامله در یکشنبه
+input bool   InpTradeMon                 = true;       // معامله در دوشنبه
+input bool   InpTradeTue                 = true;       // معامله در سه‌شنبه
+input bool   InpTradeWed                 = true;       // معامله در چهارشنبه
+input bool   InpTradeThu                 = true;       // معامله در پنجشنبه
+input bool   InpTradeFri                 = true;       // معامله در جمعه
+// روشن = فقط بین ساعت شروع و پایان (به وقت تهران، قالب HH:MM) معامله می‌شود. بازه شب‌گذر مثل ۲۲:۰۰ تا ۰۲:۰۰ هم کار می‌کند.
+input bool   InpUseAllowWindow           = false;      // فقط داخل بازه مجاز معامله شود
+input string InpAllowStart               = "11:00";    // شروع بازه مجاز (وقت تهران HH:MM)
+input string InpAllowEnd                 = "23:00";    // پایان بازه مجاز (وقت تهران HH:MM)
+// تا ۴ بازه «ممنوع» (وقت تهران، HH:MM). کاربرد: ساعت خبر یا ساعت کم‌نقدینگی و رول‌اور.
+// بازه ممنوع همیشه بر بازه مجاز برتری دارد.
+input bool   InpBlock1On                 = false;      // بازه ممنوع ۱ فعال
+input string InpBlock1Start              = "00:00";    // ممنوع ۱: شروع (وقت تهران)
+input string InpBlock1End                = "07:00";    // ممنوع ۱: پایان (وقت تهران)
+input bool   InpBlock2On                 = false;      // بازه ممنوع ۲ فعال
+input string InpBlock2Start              = "12:00";    // ممنوع ۲: شروع (وقت تهران)
+input string InpBlock2End                = "13:00";    // ممنوع ۲: پایان (وقت تهران)
+input bool   InpBlock3On                 = false;      // بازه ممنوع ۳ فعال
+input string InpBlock3Start              = "17:30";    // ممنوع ۳: شروع (وقت تهران)
+input string InpBlock3End                = "18:30";    // ممنوع ۳: پایان (وقت تهران)
+input bool   InpBlock4On                 = false;      // بازه ممنوع ۴ فعال
+input string InpBlock4Start              = "21:00";    // ممنوع ۴: شروع (وقت تهران)
+input string InpBlock4End                = "22:00";    // ممنوع ۴: پایان (وقت تهران)
+// روشن = با شروع زمان ممنوع یا خارج از بازه مجاز، معاملات باز بسته می‌شوند.
+// خاموش = معاملات باز ادامه می‌دهند و مدیریت می‌شوند (فری و تریلینگ)؛ فقط ورود جدید متوقف می‌شود.
+input bool   InpCloseOnBlocked           = false;      // بستن معاملات باز با شروع زمان ممنوع
 
 //--------------------------------------------------------------------
-// 8. VISUALS / HISTORY SCANNER
+// ۸. نمایش روی چارت / اسکن تاریخچه
 //--------------------------------------------------------------------
-input group "=== 8. Visuals / History scanner ==="
-// Info panel (top-left): clocks, session state, spread, open trades, live/tester stats, scan stats, buttons.
-input bool   InpShowPanel                = true;       // Show info panel
-// Draw arrows, stop/TP dashes and result lines for live and visual-tester trades.
-input bool   InpDrawTrades               = true;       // Draw trades on chart (live / visual tester)
-// On attach (live chart) simulate the strategy on past candles and draw every possible entry with its result.
-input bool   InpScanHistory              = true;       // Scan history on attach (live chart)
-// How many past candles of the signal timeframe the scanner covers (3000 M1 candles = about 2 trading days).
-input int    InpScanBars                 = 3000;       // Bars to scan
-// Spread assumed by the scanner for candles whose history has no spread value.
-input double InpFallbackSpreadPips       = 2.0;        // Spread used when history has none (pips)
-// Save the scanner results to MQL5/Files/FathiShadowFlip_scan_<SYMBOL>.csv.
-input bool   InpExportScanCSV            = true;       // Export scan to MQL5/Files CSV
-// Colours of the chart drawings.
-input color  InpColWin                   = C'38,166,154';  // Win colour
-input color  InpColLoss                  = C'239,83,80';   // Loss colour
-input color  InpColBE                    = C'150,160,170'; // Break-even colour
-input color  InpColBuy                   = C'66,165,245';  // BUY arrow colour
-input color  InpColSell                  = C'255,167,38';  // SELL arrow colour
+input group "=== ۸. نمایش روی چارت / اسکن تاریخچه ==="
+// پنل اطلاعات (بالا سمت چپ): ساعت‌ها، وضعیت سشن، اسپرد، معاملات باز، آمار زنده/تستر، آمار اسکن و دکمه‌ها.
+input bool   InpShowPanel                = true;       // نمایش پنل اطلاعات
+// رسم فلش ورود، خط‌چین استاپ/TP و خط نتیجه برای معاملات زنده و تستر ویژوال.
+input bool   InpDrawTrades               = true;       // رسم معاملات روی چارت (زنده / تستر ویژوال)
+// هنگام اتصال روی چارت زنده، استراتژی روی کندل‌های گذشته شبیه‌سازی می‌شود و همه ورودهای ممکن با نتیجه‌شان رسم می‌شوند.
+input bool   InpScanHistory              = true;       // اسکن تاریخچه هنگام اتصال (چارت زنده)
+// تعداد کندل گذشته که اسکن می‌شود (۳۰۰۰ کندل یک دقیقه‌ای تقریبا ۲ روز معاملاتی است).
+input int    InpScanBars                 = 3000;       // تعداد کندل برای اسکن
+// اسپردی که اسکنر برای کندل‌هایی که در تاریخچه اسپرد ندارند در نظر می‌گیرد.
+input double InpFallbackSpreadPips       = 2.0;        // اسپرد جایگزین در اسکن (پیپ)
+// ذخیره نتایج اسکن در MQL5/Files/FathiShadowFlip_scan_<نماد>.csv
+input bool   InpExportScanCSV            = true;       // خروجی CSV از اسکن
+// رنگ‌های رسم‌شده روی چارت.
+input color  InpColWin                   = C'38,166,154';  // رنگ معامله برنده
+input color  InpColLoss                  = C'239,83,80';   // رنگ معامله بازنده
+input color  InpColBE                    = C'150,160,170'; // رنگ معامله فری (سر به سر)
+input color  InpColBuy                   = C'66,165,245';  // رنگ فلش خرید
+input color  InpColSell                  = C'255,167,38';  // رنگ فلش فروش
 
 //--------------------------------------------------------------------
-// 9. GENERAL
+// ۹. عمومی
 //--------------------------------------------------------------------
-input group "=== 9. General ==="
-// Unique ID of this EA's trades. Change it if you run several copies on one account.
-input long   InpMagic                    = 20260101;   // Magic number
-// Text attached to every order.
-input string InpComment                  = "FathiSF";  // Order comment
-// Maximum accepted price deviation when sending market orders (points).
-input int    InpSlippage                 = 30;         // Slippage (points)
-// Print every open / close / partial / error to the Experts log.
-input bool   InpVerbose                  = true;       // Verbose log
+input group "=== ۹. عمومی ==="
+// شناسه یکتای معاملات این ربات. اگر چند نسخه روی یک حساب اجرا می‌کنی برای هر کدام فرق بده.
+input long   InpMagic                    = 20260101;   // مجیک نامبر
+// متنی که روی همه سفارش‌ها نوشته می‌شود.
+input string InpComment                  = "FathiSF";  // کامنت سفارش
+// بیشترین لغزش قیمت مجاز هنگام ارسال سفارش بازار (پوینت).
+input int    InpSlippage                 = 30;         // لغزش مجاز (پوینت)
+// چاپ همه بازشدن‌ها و بسته‌شدن‌ها، بستن پله‌ای و خطاها در لاگ Experts.
+input bool   InpVerbose                  = true;       // لاگ کامل
 
 //+------------------------------------------------------------------+
 //| GLOBALS                                                          |
