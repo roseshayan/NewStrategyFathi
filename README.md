@@ -36,6 +36,13 @@ git commit -m "feat: توضیح کوتاه تغییر (vX.YY)"
 git tag vX.YY
 git push && git push --tags
 ```
+
+انتشار فایل آماده در GitHub Releases:
+```
+bash tools/build_release.sh vX.YY      # ساخت .ex5 در dist/vX.YY
+# اضافه کردن تگ به لیست tags در tools/publish_releases.py، بعد:
+GHTOK=<token> python tools/publish_releases.py .
+```
 پیشوندهای کامیت: `feat` قابلیت جدید، `fix` رفع باگ، `docs` مستندات، `refactor` بازنویسی بدون تغییر رفتار.
 
 ## استراتژی
