@@ -9,7 +9,7 @@
 //|  - Visual: trade marks, stats panel, history scanner             |
 //+------------------------------------------------------------------+
 #property copyright "Fathi"
-#property version   "1.05"
+#property version   "1.06"
 #property description "Shadow + colour-flip M1 scalper with Tehran-time filter, risk manager, BE/trailing and history scanner."
 
 #include <Trade\Trade.mqh>
@@ -55,6 +55,10 @@ input int    InpMaxTradesPerCandle       = 1;          // حداکثر ورود 
 // روشن = اگر روی یک کندل معامله‌ای باز شده و همان کندل دوباره تغییر رنگ داد، معامله خلاف جهت در همان کندل باز نمی‌شود.
 // خاموش = تغییر رنگ برعکس در همان کندل هم می‌تواند معامله جدید باز کند.
 input bool   InpBlockOppositeSameCandle  = true;       // ممنوعیت ورود خلاف جهت در همان کندلی که معامله باز شده
+// روشن = کندل قبلی (آخرین کندل بسته‌شده) باید هم‌رنگ جهت معامله باشد:
+// خرید فقط اگر کندل قبلی سبز (Close > Open) بوده، فروش فقط اگر کندل قبلی قرمز (Close < Open) بوده.
+// کندل دوجی (Close = Open) هیچ‌کدام حساب نمی‌شود. خاموش = بدون این شرط (رفتار قبلی).
+input bool   InpRequirePrevSameColor     = false;      // الزام هم‌رنگ بودن کندل قبلی با جهت معامله
 // نکته: این قفل فقط به همان کندل مربوط است؛ کندل بعدی دوباره آزاد است.
 
 //--------------------------------------------------------------------
@@ -818,6 +822,15 @@ bool TryOpen(bool buy, double barLow, double barHigh, double shadowPips, datetim
 {
    // a trade already opened on this candle in the other direction -> do not trade the colour flip back
    if(InpBlockOppositeSameCandle && g_openBar == barTime && g_openBuy != buy) return false;
+   // optional: previous closed candle must have the trade's colour (green for BUY, red for SELL)
+   if(InpRequirePrevSameColor)
+   {
+      int sh = iBarShift(_Symbol, InpSignalTF, barTime, false);
+      if(sh < 0) return false;
+      double po = iOpen(_Symbol, InpSignalTF, sh + 1), pc = iClose(_Symbol, InpSignalTF, sh + 1);
+      if(po <= 0 || pc <= 0) return false;
+      if(buy ? !(pc > po) : !(pc < po)) return false;
+   }
    datetime now = Now();
    if(!TimeAllowed(now)) return false;
    MqlTick tk;
@@ -1151,6 +1164,11 @@ void ScanHistory()
 
       double bidAt = buy ? op + conf : op - conf;
       if(!EMAAllows(buy, bidAt, r[i].time)) continue;   // optional EMA trend filter
+      if(InpRequirePrevSameColor)                        // optional previous-candle colour filter
+      {
+         if(i == 0) continue;
+         if(buy ? !(r[i - 1].close > r[i - 1].open) : !(r[i - 1].close < r[i - 1].open)) continue;
+      }
       double entry = buy ? bidAt + sp : bidAt;
       double sl = buy ? lo - InpSLBufferPips * g_pip : hi + InpSLBufferPips * g_pip + (InpSellAddSpread ? sp : 0.0);
       double risk = buy ? entry - sl : sl - entry;

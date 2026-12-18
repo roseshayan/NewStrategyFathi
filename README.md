@@ -2,6 +2,10 @@
 
 فایل: `FathiShadowFlip.mq5` — تاریخچه تغییرات: [CHANGELOG.md](CHANGELOG.md)
 
+## دانلود نسخه آماده
+
+آخرین نسخه آماده (`.ex5`) را از [Releases](https://github.com/roseshayan/NewStrategyFathi/releases/latest) دانلود کن و در پوشه `MQL5\Experts` متاتریدر بگذار (File ← Open Data Folder). نسخه‌های قبلی هم در [همه نسخه‌ها](https://github.com/roseshayan/NewStrategyFathi/releases) هستند.
+
 ## راهنمای سریع (۵ قدم)
 1. `FathiShadowFlip.mq5` را در `MQL5\Experts` متاتریدر کپی کن (یا از منوی File ← Open Data Folder) و در MetaEditor با F7 کامپایل کن.
 2. در متاتریدر، نماد **XAUUSD** را باز کن (تایم‌فریم M1 پیشنهاد می‌شود) و ربات را روی چارت بکش. `Algo Trading` را روشن کن.
@@ -22,6 +26,7 @@
 | `Allow opposite-direction trades` | خرید و فروش همزمان مجاز باشد یا نه |
 | `Blocked window 1..4` | بازه‌های ممنوع معامله به **وقت تهران** |
 | `فیلتر EMA` (گروه ۱۰، پیش‌فرض خاموش) | روشن = بالای EMA فقط BUY و پایین EMA فقط SELL |
+| `الزام هم‌رنگ بودن کندل قبلی` (گروه ۱، پیش‌فرض خاموش) | خرید فقط بعد از کندل سبز، فروش فقط بعد از کندل قرمز |
 
 ## روند ثبت هر آپدیت در گیت
 ```
